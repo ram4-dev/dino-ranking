@@ -20,7 +20,8 @@ h2{margin:0;font-size:19px}
 #board-form{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin:12px 0 0}
 #board-form label{display:grid;gap:4px;min-width:0;font-size:13px}
 input,textarea{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit;max-width:100%}
-#feedback,#empty{color:var(--muted);font-size:13px}
+#feedback,#empty,.rank-note{color:var(--muted);font-size:13px}
+.rank-note a{color:inherit}
 #feedback{min-height:1.2em;margin:7px 0}
 #places{padding-left:30px;margin:12px 0 0;font-variant-numeric:tabular-nums}
 #places li{padding:6px 0;border-bottom:1px solid var(--line)}
@@ -33,7 +34,8 @@ input,textarea{background:var(--bg);color:var(--ink);border:1px solid var(--line
 <footer><span><kbd>Espacio</kbd> / <kbd>↑</kbd> o tocá la pista para saltar</span><button id="pause" disabled>Pausa</button></footer>
 <div id="leaderboard" aria-labelledby="rank-title">
  <div class="rank-head"><h2 id="rank-title">🏆 Ranking compartido</h2><button id="copy-rank" disabled>Copiar ranking</button></div>
- <form id="board-form"><label>Nombre de usuario<input id="nickname" autocomplete="nickname" maxlength="24" placeholder="Tu alias" required></label><button id="publish" disabled>Publicar puntaje</button></form>
+ <div id="board-form"><label>Nombre de usuario<input id="nickname" autocomplete="nickname" maxlength="24" placeholder="Tu alias" required></label><button type="button" id="publish" disabled>Publicar puntaje</button></div>
+ <p class="rank-note">Ranking público · <a href="https://ram4-dev.github.io/dino-ranking/" target="_blank" rel="noopener noreferrer">Abrir o compartir en la web</a></p>
  <p id="feedback" role="status">Terminá una partida para publicar tu puntaje.</p>
  <p id="empty">Cargando ranking…</p><ol id="places"></ol>
  <textarea id="share-text" hidden readonly aria-label="Ranking para copiar"></textarea>
@@ -117,24 +119,32 @@ new ResizeObserver(resize).observe(c);matchMedia('(prefers-color-scheme: dark)')
 const nick=document.querySelector('#nickname'), pub=document.querySelector('#publish'),
   feedback=document.querySelector('#feedback'), places=document.querySelector('#places'),
   empty=document.querySelector('#empty'), copy=document.querySelector('#copy-rank'),
-  share=document.querySelector('#share-text'), form=document.querySelector('#board-form');
-let me=null, latest=null, sending=false, ready=false, rows=[];
-const prefix='dino-score:';
-try{nick.value=localStorage.getItem('pi-dino-nickname')||''}catch{}
-function tidy(s){return s.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,'').trim().replace(/\s+/g,' ').slice(0,24)}
-function controls(){pub.disabled=sending||!me||!ready||latest===null||latest<=0||!tidy(nick.value)}
+  share=document.querySelector('#share-text');
+const rankingURL='https://dino-ranking-api.vercel.app/api/ranking';
+const publicURL='https://ram4-dev.github.io/dino-ranking/';
+function makeId(){
+ const bytes=crypto.getRandomValues(new Uint8Array(16));
+ bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
+ return Array.from(bytes,(n,i)=>([4,6,8,10].includes(i)?'-':'')+n.toString(16).padStart(2,'0')).join('');
+}
+let player=makeId();
+let latest=null, sending=false, refreshing=false, rows=[], revision=0;
+try{
+ const saved=localStorage.getItem('pi-dino-public-player');
+ if(saved&&/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(saved))player=saved;
+ else localStorage.setItem('pi-dino-public-player',player);
+ nick.value=localStorage.getItem('pi-dino-nickname')||'';
+}catch{}
+function tidy(s){return s.normalize('NFC').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,'').trim().replace(/\s+/g,' ').slice(0,24)}
+function controls(){pub.disabled=sending||latest===null||latest<=0||!tidy(nick.value)}
 function finished(n){
  latest=n;
  feedback.textContent=n>0?'Última partida: '+n+' puntos.':'Sumá puntos en una partida para entrar al ranking.';
  controls();
 }
 nick.addEventListener('input',controls);
-function render(state){
- ready=true;
- rows=Object.entries(state)
-  .filter(([key,v])=>key.startsWith(prefix)&&v&&typeof v.name==='string'&&tidy(v.name)&&Number.isSafeInteger(v.score)&&v.score>0)
-  .map(([,v])=>({name:tidy(v.name),score:v.score}))
-  .sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name,'es')).slice(0,10);
+function render(data){
+ rows=data.filter(v=>v&&typeof v.name==='string'&&Number.isSafeInteger(v.score)).slice(0,10);
  places.replaceChildren();
  for(const row of rows){
   const li=document.createElement('li'), name=document.createElement('span'), value=document.createElement('strong');
@@ -143,9 +153,22 @@ function render(state){
  empty.hidden=!!rows.length;empty.textContent='Todavía no hay puntajes publicados.';
  copy.disabled=!rows.length;
  if(!share.hidden)share.value=rankingText();
- controls();
 }
-function rankingText(){return ['🏆 Ranking · Dino de Chrome',...rows.map((r,i)=>(i+1)+'. '+r.name+' — '+r.score+' pts')].join('\n')}
+async function api(options={}){
+ const response=await fetch(rankingURL,{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(8000),...options});
+ const data=await response.json();
+ if(!response.ok)throw new Error(data.error||'El ranking no está disponible por el momento.');
+ return data;
+}
+async function refresh(){
+ if(document.hidden||refreshing||sending)return;
+ refreshing=true;
+ const current=revision;
+ try{const data=await api();if(current===revision&&!sending)render(data.rows)}
+ catch{if(!rows.length){empty.hidden=false;empty.textContent='No se pudo cargar el ranking. Volveremos a intentar.'}}
+ finally{refreshing=false}
+}
+function rankingText(){return ['🏆 Ranking · Dino de Chrome',...rows.map((r,i)=>(i+1)+'. '+r.name+' — '+r.score+' pts'),publicURL].join('\n')}
 copy.addEventListener('click',async()=>{
  const value=rankingText();
  try{await navigator.clipboard.writeText(value);feedback.textContent='Ranking copiado.'}
@@ -154,33 +177,22 @@ copy.addEventListener('click',async()=>{
   feedback.textContent=copied?'Ranking copiado.':'Seleccioné el ranking para que lo copies.';
  }
 });
-form.addEventListener('submit',async e=>{
- e.preventDefault();if(pub.disabled)return;
- const name=tidy(nick.value), n=latest, key=prefix+me;
+async function publish(){
+ if(pub.disabled)return;
+ const name=tidy(nick.value), n=latest;
  sending=true;controls();
  try{
-  let kept=n;
-  await pi.state.change(d=>{
-   const previous=d[key]?.score;
-   kept=Number.isSafeInteger(previous)&&previous>n?previous:n;
-   d[key]={name,score:kept};
-  });
+  const data=await api({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,score:n,player})});
+  revision++;render(data.rows);
   try{localStorage.setItem('pi-dino-nickname',name)}catch{}
-  feedback.textContent=kept>n?'Se mantuvo tu mejor puntaje: '+kept+' pts.':'Publicaste '+n+' pts como '+name+'.';
- }catch{feedback.textContent='No se pudo publicar. Revisá que tengas permiso e intentá de nuevo.'}
+  feedback.textContent=data.score>n?'Se mantuvo tu mejor puntaje: '+data.score+' pts.':'Publicaste '+n+' pts como '+name+'.';
+ }catch(e){feedback.textContent=e instanceof TypeError?'No se pudo conectar al ranking. Intentá de nuevo.':e.message}
  finally{sending=false;controls()}
-});
-if(window.pi?.state&&window.pi?.presence){
- pi.state.watch(render);
- pi.presence.watch(people=>{
-  me=people.find(p=>p.me)?.person||null;
-  if(me&&!nick.value){
-   const previous=pi.state.value?.[prefix+me];
-   if(previous&&typeof previous.name==='string')nick.value=tidy(previous.name);
-  }
-  controls();
- });
-}else{empty.textContent='El ranking está disponible al abrir el juego dentro de Pi.'}
+}
+pub.addEventListener('click',publish);
+nick.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();publish()}});
+document.addEventListener('visibilitychange',refresh);
+refresh();setInterval(refresh,8000);
 hud();resize();requestAnimationFrame(frame);
 
 </script></html>
