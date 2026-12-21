@@ -25,6 +25,6 @@ function make(here: SessionObjects["here"]) {
 		parameters: obj({ workspace: opt(WorkspaceId), name: str({ min: 1, max: 200 }) }),
 		structuredOutputSchema: obj({ game: GameKind.id }),
 		execute: async ({ workspace, name }, _api, context) =>
-			answered({ game: await chord((ctx) => makeAsAgents(here, workspace, GameKind, { name }, ctx), context) }),
+			answered({ game: await chord((ctx) => makeAsAgents(here, workspace, GameKind, { name, input: {} }, ctx), context) }),
 	});
 }
