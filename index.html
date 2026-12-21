@@ -11,7 +11,7 @@ section{position:relative;border:1px solid var(--line);border-radius:12px;overfl
 canvas{width:100%;height:clamp(168px,29vw,225px);display:block;touch-action:manipulation;cursor:pointer}
 #overlay{position:absolute;inset:0;display:grid;place-items:center;padding-bottom:38px;pointer-events:none}
 #overlay[hidden]{display:none}button{cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:9px 14px;font:inherit;color:var(--ink);background:var(--bg)}
-#play{pointer-events:auto;font-weight:700}button:hover{border-color:var(--ink)}
+#play{pointer-events:auto;font-weight:700}#duck{touch-action:none;user-select:none;-webkit-user-select:none}button:hover{border-color:var(--ink)}
 footer{margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--muted)}
 kbd{font:inherit;color:var(--ink)}#pause{margin-left:auto}button:disabled{opacity:.45;cursor:default}
 #leaderboard{margin-top:24px;padding:16px 0;border-top:1px solid var(--line)}
@@ -31,7 +31,7 @@ input,textarea{background:var(--bg);color:var(--ink);border:1px solid var(--line
 </style>
 <main><header><h1>Dino de Chrome</h1><output id="score" aria-label="Puntaje y récord"></output></header>
 <section><canvas id="track" tabindex="0" aria-label="Pista de Dino. Espacio o flecha arriba para saltar."></canvas><div id="overlay"><button id="play">Jugar</button></div></section>
-<footer><span><kbd>Espacio</kbd> / <kbd>↑</kbd> o tocá la pista para saltar</span><button id="pause" disabled>Pausa</button></footer>
+<footer><span><kbd>Espacio</kbd> / <kbd>↑</kbd> o tocá la pista para saltar · <kbd>↓</kbd> para agacharte</span><button id="duck" type="button">Agacharse</button><button id="pause" disabled>Pausa</button></footer>
 <div id="leaderboard" aria-labelledby="rank-title">
  <div class="rank-head"><h2 id="rank-title">🏆 Ranking compartido</h2><button id="copy-rank" disabled>Copiar ranking</button></div>
  <div id="board-form"><label>Nombre de usuario<input id="nickname" autocomplete="nickname" maxlength="24" placeholder="Tu alias" required></label><button type="button" id="publish" disabled>Publicar puntaje</button></div>
@@ -45,9 +45,11 @@ input,textarea{background:var(--bg);color:var(--ink);border:1px solid var(--line
 const c=document.querySelector('#track'), ctx=c.getContext('2d'), play=document.querySelector('#play'), overlay=document.querySelector('#overlay'), pause=document.querySelector('#pause'), score=document.querySelector('#score');
 const sprites={
 dino:['0000000111110','0000001101111','0000001111111','0000001111000','1000011111110','1000111110000','1101111111100','1111111110100','1111111110000','0111111100000','0011111000000','0001101000000'],
+duck:['000000000001111110','100000000011011111','111111111111111111','011111111111111000','001111111111111110','000111111110000000','000011111100000000'],
+bird:['00110000','00111000','00111100','01111100','11111111','00011110'],
 cactus:['00011000','00011000','01011001','01011001','01011001','01111011','00111110','00011000','00011000','00011000']
 };
-let mode='ready',w=640,h=210,ink,dist=0,points=0,best=0,y=0,vy=0,gap=0,obs=[],last=0;
+let mode='ready',w=640,h=210,ink,dist=0,points=0,best=0,y=0,vy=0,gap=0,obs=[],last=0,duck=false;
 try{best=Number(localStorage.getItem('pi-dino-record')||0)||0}catch{}
 const ground=()=>h-27, dx=()=>w*.12;
 const pad=n=>String(n).padStart(5,'0');
@@ -72,22 +74,24 @@ function draw(){
  ctx.globalAlpha=.65;ctx.fillRect(0,g,w,1);
  for(let i=0;i<w+35;i+=35){const a=(i-dist%35);ctx.fillRect(a,g+5,4,1);ctx.fillRect(a+13,g+10,2,1)}
  ctx.globalAlpha=1;
- sprite(sprites.dino,x,base-6,3);
+ sprite(duck?sprites.duck:sprites.dino,x,base-6,3);
  let step=mode==='running'&&y===0&&Math.floor(dist/25)%2;
  ctx.fillRect(Math.round(x+9),Math.round(base-7),step?3:6,step?3:7);
  ctx.fillRect(Math.round(x+18),Math.round(base-7),step?6:3,step?7:4);
- obs.forEach(o=>{sprite(sprites.cactus,o.x,g,o.s);if(o.double)sprite(sprites.cactus,o.x+o.s*8,g,o.s-1)});
+ obs.forEach(o=>{if(o.bird){sprite(sprites.bird,o.x,g-30-(Math.floor(dist/60)%2)*2,3);return}sprite(sprites.cactus,o.x,g,o.s);if(o.double)sprite(sprites.cactus,o.x+o.s*8,g,o.s-1)});
 }
 function show(next,label){mode=next;overlay.hidden=next==='running';play.textContent=label||'Jugar';pause.disabled=next==='ready'||next==='over';pause.textContent=next==='paused'?'Seguir':'Pausa'}
 function jump(){
  if(mode==='paused'){show('running');return}
- if(mode!=='running'){dist=0;points=0;y=0;vy=0;obs=[];gap=Math.max(260,w*.8);hud();show('running')}
- if(y===0)vy=470;
+ if(mode!=='running'){dist=0;points=0;y=0;vy=0;duck=false;obs=[];gap=Math.max(260,w*.8);hud();show('running')}
+ if(y===0&&!duck)vy=470;
 }
+function crouch(on){duck=on&&mode==='running';if(duck&&vy>0)vy=0;draw()}
 function act(){c.focus({preventScroll:true});jump()}
 play.addEventListener('click',act);c.addEventListener('pointerdown',act);
 pause.addEventListener('click',()=>{if(mode==='running'){show('paused','Seguir');play.focus()}else act()});
 document.addEventListener('keydown',e=>{
+ if(e.code==='ArrowDown'&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.target.matches?.('input, textarea, select, [contenteditable]')&&!e.target.closest?.('#leaderboard')){if(mode==='running'){e.preventDefault();if(!duck)crouch(true)}return}
  if(e.repeat||e.altKey||e.ctrlKey||e.metaKey||e.target.matches?.('input, textarea, select, [contenteditable]'))return;
  if(e.target.closest?.('#leaderboard'))return;
  if(e.code==='Space'||e.code==='ArrowUp'){
@@ -95,17 +99,24 @@ document.addEventListener('keydown',e=>{
    e.preventDefault();act()
  }else if(e.code==='Escape'&&mode==='running'){show('paused','Seguir');play.focus()}
 });
+document.addEventListener('keyup',e=>{if(e.code==='ArrowDown')crouch(false)});
+addEventListener('blur',()=>crouch(false));
+const duckButton=document.querySelector('#duck');
+duckButton.addEventListener('pointerdown',e=>{duckButton.setPointerCapture(e.pointerId);crouch(true)});
+for(const type of ['pointerup','pointercancel','lostpointercapture'])duckButton.addEventListener(type,()=>crouch(false));
+duckButton.addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&mode==='running')show('paused','Seguir')});
 function update(dt){
  const speed=Math.min(570,255+dist/160), move=speed*dt;
  dist+=move;gap-=move;
- if(gap<=0){obs.push({x:w+5,s:Math.random()<.5?3:4,double:dist>600&&Math.random()<.32});gap=speed*(1.02+Math.random()*.66)}
- if(y>0||vy>0){y+=vy*dt;vy-=1400*dt;if(y<=0){y=0;vy=0}}
+ if(gap<=0){obs.push({x:w+5,bird:dist>900&&Math.random()<.3,s:Math.random()<.5?3:4,double:dist>600&&Math.random()<.32});gap=speed*(1.02+Math.random()*.66)}
+ if(y>0||vy>0){y+=vy*dt;vy-=(duck?4200:1400)*dt;if(y<=0){y=0;vy=0}}
  const x=dx();
  for(const o of obs){
   o.x-=move;
+  const birdHit=o.bird&&x+(duck?54:39)>o.x+3&&x+7<o.x+21&&y+(duck?27:42)>31&&y<46;
   const hit=(left,s)=>x+34>left+2*s&&x+7<left+6*s&&y+3<s*10;
-  if(hit(o.x,o.s)||(o.double&&hit(o.x+o.s*8,o.s-1))){
+  if(o.bird?birdHit:hit(o.x,o.s)||(o.double&&hit(o.x+o.s*8,o.s-1))){
    if(points>best){best=points;try{localStorage.setItem('pi-dino-record',String(best))}catch{}}
    hud();show('over','Volver a jugar');finished(points);return
   }
